@@ -60,6 +60,8 @@ pub struct Defaults {
     pub nfr: Vec<String>,
     #[serde(default)]
     pub principles: Vec<String>,
+    #[serde(default)]
+    pub anti_intent: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -83,6 +85,8 @@ pub struct FeatureSpec {
     pub dependencies: Vec<String>,
     #[serde(default)]
     pub bugs: Vec<String>,
+    #[serde(default)]
+    pub anti_intent: Vec<String>,
     #[serde(default)]
     pub defaults: Option<Defaults>,
 }
@@ -269,6 +273,42 @@ defaults:
         assert_eq!(fm.status, fm2.status);
         assert_eq!(fm.intent, fm2.intent);
         assert!(body2.contains("Hello world."));
+    }
+
+    #[test]
+    fn test_parse_with_anti_intent() {
+        let content = r#"---
+title: Root
+intent: "Build the thing"
+anti_intent:
+  - "Not an IDE"
+  - "Not a process framework"
+defaults:
+  anti_intent:
+    - "Never tied to a specific agent"
+  principles:
+    - "Keep it simple"
+---
+"#;
+        let (fm, _) = parse_feature_md(content).unwrap();
+        assert_eq!(fm.anti_intent, vec!["Not an IDE", "Not a process framework"]);
+        let defaults = fm.defaults.unwrap();
+        assert_eq!(defaults.anti_intent, vec!["Never tied to a specific agent"]);
+    }
+
+    #[test]
+    fn test_roundtrip_anti_intent() {
+        let fm = FeatureSpec {
+            title: "Test".into(),
+            status: NodeStatus::Pending,
+            intent: Some("Do stuff".into()),
+            anti_intent: vec!["Not X".into(), "Not Y".into()],
+            ..Default::default()
+        };
+        let body = "";
+        let serialized = serialize_feature_md(&fm, body).unwrap();
+        let (fm2, _) = parse_feature_md(&serialized).unwrap();
+        assert_eq!(fm2.anti_intent, vec!["Not X", "Not Y"]);
     }
 
     #[test]

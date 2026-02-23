@@ -1,4 +1,4 @@
-use crate::tree::node::{Defaults, TreeNode};
+use super::node::{Defaults, TreeNode};
 
 /// Build an agent prompt from a tree node and its ancestor context.
 ///
@@ -42,16 +42,17 @@ pub fn build_prompt(node: &TreeNode, ancestors: &[&TreeNode]) -> String {
         sections.push(spec_section);
     }
 
-    // Collect cascading FRs, NFRs and principles
+    // Collect cascading FRs, NFRs, principles, and anti-intent
     let mut all_frs: Vec<&str> = Vec::new();
     let mut all_nfrs: Vec<&str> = Vec::new();
     let mut all_principles: Vec<&str> = Vec::new();
+    let mut all_anti_intent: Vec<&str> = Vec::new();
 
     // Gather from ancestors (root first)
     for ancestor in ancestors {
         // From defaults
         if let Some(ref defaults) = ancestor.spec.defaults {
-            collect_defaults(defaults, &mut all_nfrs, &mut all_principles);
+            collect_defaults(defaults, &mut all_nfrs, &mut all_principles, &mut all_anti_intent);
         }
         // From direct fields
         for fr in &ancestor.spec.fr {
@@ -63,11 +64,14 @@ pub fn build_prompt(node: &TreeNode, ancestors: &[&TreeNode]) -> String {
         for p in &ancestor.spec.principles {
             all_principles.push(p);
         }
+        for a in &ancestor.spec.anti_intent {
+            all_anti_intent.push(a);
+        }
     }
 
     // From the node itself (overrides/extends)
     if let Some(ref defaults) = node.spec.defaults {
-        collect_defaults(defaults, &mut all_nfrs, &mut all_principles);
+        collect_defaults(defaults, &mut all_nfrs, &mut all_principles, &mut all_anti_intent);
     }
     for fr in &node.spec.fr {
         all_frs.push(fr);
@@ -78,11 +82,23 @@ pub fn build_prompt(node: &TreeNode, ancestors: &[&TreeNode]) -> String {
     for p in &node.spec.principles {
         all_principles.push(p);
     }
+    for a in &node.spec.anti_intent {
+        all_anti_intent.push(a);
+    }
 
     // Deduplicate
     all_frs.dedup();
     all_nfrs.dedup();
     all_principles.dedup();
+    all_anti_intent.dedup();
+
+    if !all_anti_intent.is_empty() {
+        let mut s = String::from("\n## Anti-Intent\n\nThis feature is explicitly NOT:\n");
+        for a in &all_anti_intent {
+            s.push_str(&format!("- {}\n", a));
+        }
+        sections.push(s);
+    }
 
     if !all_principles.is_empty() {
         let mut s = String::from("\n## Principles\n\n");
@@ -124,6 +140,7 @@ fn collect_defaults<'a>(
     defaults: &'a Defaults,
     nfrs: &mut Vec<&'a str>,
     principles: &mut Vec<&'a str>,
+    anti_intent: &mut Vec<&'a str>,
 ) {
     for nfr in &defaults.nfr {
         nfrs.push(nfr);
@@ -131,12 +148,15 @@ fn collect_defaults<'a>(
     for p in &defaults.principles {
         principles.push(p);
     }
+    for a in &defaults.anti_intent {
+        anti_intent.push(a);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::node::{FeatureSpec, NodeStatus, Specs, TreeNode};
+    use crate::tree::node::{FeatureSpec, Specs, TreeNode};
     use std::path::PathBuf;
 
     fn make_node(title: &str, intent: Option<&str>) -> TreeNode {
@@ -167,12 +187,34 @@ mod tests {
             nfr: vec!["Write tests".to_string()],
             principles: vec!["Keep it simple".to_string()],
             verification: None,
+            anti_intent: vec![],
         });
 
         let node = make_node("Feature", Some("Do a thing"));
         let prompt = build_prompt(&node, &[&root]);
         assert!(prompt.contains("Write tests"));
         assert!(prompt.contains("Keep it simple"));
+    }
+
+    #[test]
+    fn test_cascading_anti_intent() {
+        let mut root = make_node("Root", None);
+        root.spec.defaults = Some(Defaults {
+            nfr: vec![],
+            principles: vec![],
+            verification: None,
+            anti_intent: vec!["Not an IDE".to_string()],
+        });
+        root.spec.anti_intent = vec!["Not a process framework".to_string()];
+
+        let mut child = make_node("Feature", Some("Do a thing"));
+        child.spec.anti_intent = vec!["Not a database".to_string()];
+
+        let prompt = build_prompt(&child, &[&root]);
+        assert!(prompt.contains("Anti-Intent"));
+        assert!(prompt.contains("Not an IDE"));
+        assert!(prompt.contains("Not a process framework"));
+        assert!(prompt.contains("Not a database"));
     }
 
     #[test]
